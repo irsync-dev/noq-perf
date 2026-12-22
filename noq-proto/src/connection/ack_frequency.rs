@@ -16,8 +16,9 @@ pub(super) struct AckFrequencyState {
 
     //
     // Receiving ACK_FREQUENCY frames
-    /// The sequence number of the most recently received ACK_FREQUENCY frame
-    last_ack_frequency_frame: Option<u64>,
+    /// The most recently received ACK_FREQUENCY frame, kept so that paths opened after it
+    /// arrived get its thresholds too
+    last_ack_frequency_frame: Option<AckFrequency>,
     pub(super) max_ack_delay: Duration,
 }
 
@@ -126,12 +127,12 @@ impl AckFrequencyState {
     ) -> Result<bool, TransportError> {
         if self
             .last_ack_frequency_frame
-            .is_some_and(|highest_sequence_nr| frame.sequence.into_inner() <= highest_sequence_nr)
+            .is_some_and(|last| frame.sequence.into_inner() <= last.sequence.into_inner())
         {
             return Ok(false);
         }
 
-        self.last_ack_frequency_frame = Some(frame.sequence.into_inner());
+        self.last_ack_frequency_frame = Some(*frame);
 
         // Update max_ack_delay
         let max_ack_delay = Duration::from_micros(frame.request_max_ack_delay.into_inner());
@@ -143,6 +144,11 @@ impl AckFrequencyState {
         self.max_ack_delay = max_ack_delay;
 
         Ok(true)
+    }
+
+    /// The most recently received ACK_FREQUENCY frame, if any
+    pub(super) fn last_received(&self) -> Option<&AckFrequency> {
+        self.last_ack_frequency_frame.as_ref()
     }
 }
 

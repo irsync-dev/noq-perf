@@ -1023,6 +1023,11 @@ impl Connection {
         if let Some(pn) = pn {
             pn_space.dedup.insert(pn);
         }
+        // The peer's ACK_FREQUENCY applies to the whole connection: a path opened after it
+        // arrived must not fall back to acknowledging every other packet.
+        if let Some(frame) = self.ack_frequency.last_received() {
+            pn_space.pending_acks.set_ack_frequency_params(frame);
+        }
         self.spaces[SpaceId::Data]
             .number_spaces
             .insert(path_id, pn_space);

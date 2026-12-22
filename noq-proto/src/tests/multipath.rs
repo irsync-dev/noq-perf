@@ -384,6 +384,50 @@ fn open_path() -> TestResult {
     Ok(())
 }
 
+/// The ACK frequency a peer asked for holds on paths opened after its
+/// ACK_FREQUENCY frame arrived, not only on the paths that existed then.
+#[test]
+fn ack_frequency_applies_to_paths_opened_later() -> TestResult {
+    let _guard = subscribe();
+    let mut ack = crate::AckFrequencyConfig::default();
+    ack.ack_eliciting_threshold(10u32.into())
+        .max_ack_delay(Some(Duration::from_millis(30)));
+    let mut cfg = TransportConfig::default();
+    cfg.initial_rtt(Duration::from_millis(10))
+        .mtu_discovery_config(None)
+        .ack_frequency_config(Some(ack));
+    let mut pair = ConnPair::builder()
+        .with_transport_cfg(cfg)
+        .with_latency(Duration::from_millis(10))
+        .enable_multipath()
+        .connect();
+    assert_eq!(pair.stats(Client).frame_tx.ack_frequency, 1);
+
+    // Opened after the server took in the ACK_FREQUENCY frame.
+    let server_addr = pair.routes.public_server_addr();
+    let path_id = pair.open_path(
+        Client,
+        FourTuple::from_remote(server_addr),
+        PathStatus::Available,
+    )?;
+    pair.drive();
+    assert_eq!(pair.stats(Client).frame_tx.ack_frequency, 1);
+
+    // Three ACK-eliciting packets on the new path: below the threshold of
+    // ten, and within max_ack_delay, so the server must not ACK yet.
+    // An ACK for the new path may go out on either path: count them all.
+    let acks_before = pair.stats(Server).frame_tx.path_acks;
+    for _ in 0..3 {
+        pair.ping_path(Client, path_id)?;
+        pair.drive_client();
+    }
+    pair.time += Duration::from_millis(10);
+    pair.drive_server();
+    assert_eq!(pair.path_stats(Server, path_id).unwrap().frame_rx.ping, 3);
+    assert_eq!(pair.stats(Server).frame_tx.path_acks - acks_before, 0);
+    Ok(())
+}
+
 #[test]
 fn open_path_key_update() -> TestResult {
     let _guard = subscribe();
